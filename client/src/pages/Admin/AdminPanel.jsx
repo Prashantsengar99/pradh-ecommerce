@@ -38,8 +38,10 @@ const AdminPanel = () => {
   const [couponModal, setCouponModal] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [chartPeriod, setChartPeriod] = useState('weekly');
+  // 🛠️ MULTI-IMAGE: `image` = main photo, `images` = gallery array (extra photos)
+  // Deduplication save time hota hai (saveProduct me).
   const [productForm, setProductForm] = useState({
-    id: '', name: '', price: '', stock: '', maxPurchase: '', category: '', description: '', image: '',
+    id: '', name: '', price: '', stock: '', maxPurchase: '', category: '', description: '', image: '', images: [],
   });
   const [couponForm, setCouponForm] = useState({ code: '', discount: '', expiry: '' });
 
@@ -455,7 +457,7 @@ const AdminPanel = () => {
 
   // PRODUCTS
   const openAddProduct = () => {
-    setProductForm({ id: '', name: '', price: '', stock: '', maxPurchase: '', category: '', description: '', image: '' });
+    setProductForm({ id: '', name: '', price: '', stock: '', maxPurchase: '', category: '', description: '', image: '', images: [] });
     setProductModal(true);
   };
 
@@ -469,8 +471,25 @@ const AdminPanel = () => {
       category: p.category || '',
       description: p.description || '',
       image: p.image || '',
+      // 🛠️ Existing gallery images load karo (agar DB me hain to)
+      images: Array.isArray(p.images) ? [...p.images] : [],
     });
     setProductModal(true);
+  };
+
+  // 🛠️ MULTI-IMAGE HELPERS — gallery me naye image URL fields add/remove/edit
+  const addImageField = () => {
+    setProductForm({ ...productForm, images: [...productForm.images, ''] });
+  };
+
+  const updateImageField = (index, value) => {
+    const newImages = [...productForm.images];
+    newImages[index] = value;
+    setProductForm({ ...productForm, images: newImages });
+  };
+
+  const removeImageField = (index) => {
+    setProductForm({ ...productForm, images: productForm.images.filter((_, i) => i !== index) });
   };
 
   const saveProduct = async (e) => {
@@ -478,6 +497,25 @@ const AdminPanel = () => {
     const isEdit = !!productForm.id;
     const url = isEdit ? `/api/admin/products/${productForm.id}` : '/api/admin/products';
     const method = isEdit ? 'PUT' : 'POST';
+
+    // 🛠️ DEDUPLICATION: main image + gallery images ko ek array me merge karke
+    // duplicates remove karte hain (chahe admin galti se same URL 2 baar daale).
+    // Order preserve hota hai: main image sabse pehle, phir baaki unique images.
+    const mainImage = productForm.image.trim() || 'product.jpeg';
+    const galleryRaw = (productForm.images || [])
+      .map((img) => (img || '').trim())
+      .filter(Boolean);
+    const merged = [mainImage, ...galleryRaw];
+    const seen = new Set();
+    const uniqueImages = merged.filter((img) => {
+      if (!img) return false;
+      if (seen.has(img)) return false; // duplicate skip
+      seen.add(img);
+      return true;
+    });
+    // Duplicate count (sirf toast message ke liye, taaki admin ko pata chale)
+    const duplicateCount = merged.length - uniqueImages.length;
+
     try {
       const res = await apiFetch(url, {
         method,
@@ -489,12 +527,18 @@ const AdminPanel = () => {
           maxPurchasePerUser: parseInt(productForm.maxPurchase) || 0,
           category: productForm.category.trim(),
           description: productForm.description.trim(),
-          image: productForm.image.trim() || 'product.jpeg',
+          image: mainImage,
+          // 🛠️ Deduplicated gallery images array backend ko bhejte hain
+          images: uniqueImages,
         }),
       });
       const data = await res.json();
       if (data.success) {
-        toast.success(isEdit ? 'Product updated!' : 'Product added!');
+        if (duplicateCount > 0) {
+          toast.success(`${isEdit ? 'Product updated' : 'Product added'}! ${duplicateCount} duplicate image${duplicateCount > 1 ? 's' : ''} auto-removed. 🧹`);
+        } else {
+          toast.success(isEdit ? 'Product updated!' : 'Product added!');
+        }
         setProductModal(false);
         loadProducts();
         loadDashboard();
@@ -2627,8 +2671,40 @@ const AdminPanel = () => {
                 <textarea className="form-input" rows={3} value={productForm.description} onChange={(e) => setProductForm({ ...productForm, description: e.target.value })}></textarea>
               </div>
               <div style={{ marginBottom: '15px' }}>
-                <label className="form-label">Image URL</label>
-                <input type="text" className="form-input" value={productForm.image} onChange={(e) => setProductForm({ ...productForm, image: e.target.value })} placeholder="product.jpeg" />
+                <label className="form-label">Main Image URL *</label>
+                <input type="text" className="form-input" value={productForm.image} onChange={(e) => setProductForm({ ...productForm, image: e.target.value })} placeholder="product1.jpeg" />
+              </div>
+
+              {/* 🛠️ MULTI-IMAGE GALLERY — admin se multiple product photos add kar sako */}
+              <div style={{ marginBottom: '15px' }}>
+                <label className="form-label">Additional Gallery Images</label>
+                {(productForm.images || []).map((img, i) => (
+                  <div key={i} style={{ display: 'flex', gap: '8px', marginBottom: '8px', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={img}
+                      onChange={(e) => updateImageField(i, e.target.value)}
+                      placeholder={`product${i + 2}.jpeg`}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      onClick={() => removeImageField(i)}
+                      style={{ padding: '8px 12px', flexShrink: 0 }}
+                      title="Remove this image"
+                    >
+                      <FaTrash />
+                    </button>
+                  </div>
+                ))}
+                <button type="button" className="btn-secondary" onClick={addImageField} style={{ marginTop: '5px', fontSize: '13px' }}>
+                  <FaPlus /> Add Another Image
+                </button>
+                <p style={{ fontSize: '11px', color: 'var(--pf-text-muted, #8A7560)', marginTop: '8px', lineHeight: 1.4 }}>
+                  ℹ️ Main image (above) + these gallery images dikhenge product page par. Save karte time <strong>duplicate URLs automatically remove</strong> ho jaate hain.
+                </p>
               </div>
               <div style={{ display: 'flex', gap: '10px' }}>
                 <button type="submit" className="btn-primary" style={{ flex: 1, justifyContent: 'center' }}><FaSave /> Save Product</button>

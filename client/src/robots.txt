@@ -1,0 +1,30 @@
+# =============================================================
+# robots.txt — PRADH DESI FUEL
+# Ye file client/public/robots.txt me rakho
+# Vercel ise automatically https://pradh-ecommerce.vercel.app/robots.txt pe serve karega
+# =============================================================
+
+# Sab search engines ko public pages crawl karne do
+User-agent: *
+Allow: /
+
+# Ye private/cart/admin pages index mat karo — SEO ke liye fayda nahi
+# (Routes App.jsx se verify kiye gaye — actual private routes)
+Disallow: /admin
+Disallow: /admin/
+Disallow: /admin/panel
+Disallow: /cart
+Disallow: /payment
+Disallow: /api/
+Disallow: /login
+Disallow: /signup
+Disallow: /account
+Disallow: /dashboard
+
+# Query-string wale duplicate URLs block karo (SEO duplicate content se bachata hai)
+Disallow: /*?utm_
+Disallow: /*?fbclid=
+Disallow: /*?gclid=
+
+# Sitemap ka location (IMPORTANT — Google ko yahan milega)
+Sitemap: https://pradh-ecommerce.vercel.app/sitemap.xml

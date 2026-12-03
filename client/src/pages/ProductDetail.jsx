@@ -93,10 +93,6 @@ const ProductDetail = () => {
   const touchEndX = useRef(null);
 
   // ✅ FIXED: Public single-product endpoint use karte hain (GET /api/products/:id)
-  // Pehle ye /api/admin/products fetch karke frontend me .find() karta tha —
-  // lekin /api/admin/products pe verifyAdminToken lagta hai, toh customer ke
-  // liye 401 return karta tha aur "Product Not Found" dikhta tha.
-  // Ab server ke public route GET /api/products/:id direct ek product deta hai.
   useEffect(() => {
     const loadProduct = async () => {
       setLoading(true);
@@ -110,21 +106,46 @@ const ProductDetail = () => {
             ? found.image
             : `/${found.image || 'product1.jpeg'}`;
 
-          const galleryImages = (found.images && found.images.length > 0)
-            ? found.images.map((img) => img?.startsWith('http') || img?.startsWith('/') ? img : `/${img}`)
-            : [mainImage, '/product11.jpeg', mainImage];
+          // 🛠️ FIX: Duplicate images hata do — sirf UNIQUE images dikhao.
+          // Pehle fallback `[mainImage, '/product11.jpeg', mainImage]` use karta
+          // tha jisme mainImage 2 baar aa jaata tha (3 thumbnails, ek duplicate).
+          // Ab: server se jo images aayein, unme duplicates remove kar do, aur
+          // agar mainImage already images me hai to dobara add na karo.
+          let rawImages = [];
+          if (found.images && found.images.length > 0) {
+            rawImages = found.images.map((img) =>
+              img?.startsWith('http') || img?.startsWith('/') ? img : `/${img}`
+            );
+          } else {
+            rawImages = [mainImage];
+          }
+
+          // MainImage ko front par rakho (agar already list me nahi hai)
+          if (!rawImages.includes(mainImage)) {
+            rawImages = [mainImage, ...rawImages];
+          } else {
+            // mainImage ko front par move kar do (preserving uniqueness)
+            rawImages = [mainImage, ...rawImages.filter((img) => img !== mainImage)];
+          }
+
+          // Deduplicate — Set se unique images rakho, order preserve karte hue
+          const seen = new Set();
+          const galleryImages = rawImages.filter((img) => {
+            if (!img) return false;
+            if (seen.has(img)) return false;
+            seen.add(img);
+            return true;
+          });
 
           setProduct({
             id: found.id || found._id,
             name: found.name,
             price: parseFloat(found.price) || 0,
-            // ✅ Sirf server-provided originalPrice use karo (fake fabrication nahi)
             originalPrice: parseFloat(found.originalPrice) || null,
             description: found.description || 'Premium Desi Fuel blend',
             image: mainImage,
             images: galleryImages,
             category: found.category || 'Classic',
-            // ✅ FIXED: ?? 0 (pehle ?? 50 tha — galat stock dikhta tha)
             stock: found.stock ?? 0,
             sku: found.sku || 'N/A',
             ingredients: found.ingredients,
@@ -308,8 +329,6 @@ const ProductDetail = () => {
 
   useEffect(() => { fetchReviews(); }, [id]);
 
-  // ✅ FIXED: Related products bhi public /api/products se laaye hain
-  // (pehle /api/admin/products use ho raha tha jo admin-only hai)
   useEffect(() => {
     if (!product) return;
     const loadRelated = async () => {

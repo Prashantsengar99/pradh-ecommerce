@@ -104,7 +104,6 @@ function pickWeightedPrize(prizes) {
 const DiscountWheel = () => {
   const [show, setShow] = useState(false);
   const [spinning, setSpinning] = useState(false);
-  const [rotation, setRotation] = useState(0);
   const [result, setResult] = useState(null);            // { label, code, discount, isGrandPrize }
   const [showEmailForm, setShowEmailForm] = useState(false); // After spin → ask email
   const [couponRevealed, setCouponRevealed] = useState(false); // After email submit → reveal code
@@ -121,6 +120,12 @@ const DiscountWheel = () => {
 
   const wheelRef = useRef(null);
   const tickIntervalRef = useRef(null);
+
+  // 🛠️ SPIN FIX #1: Use a ref to track ACCUMULATED rotation across spins.
+  // React state was causing the wheel to spin BACKWARDS on the 2nd spin because
+  // the new targetAngle could be less than the current rotation. The ref keeps
+  // a running total so we ALWAYS spin forward.
+  const rotationRef = useRef(0);
 
   // Use prizes from admin settings, or fallback to DEFAULT_PRIZES
   const prizes = (settings.prizes && settings.prizes.length >= 2)
@@ -164,6 +169,27 @@ const DiscountWheel = () => {
     }
   }, [settingsLoaded, settings.enabled]);
 
+  // 🛠️ SPIN FIX #2: Whenever the wheel becomes visible, sync the DOM transform
+  // with rotationRef. The wheel <div> is unmounted when `show` is false, so its
+  // inline transform is lost (it falls back to the CSS default of translateZ(0)).
+  // Re-applying it here ensures the wheel restarts visually from the last landed
+  // position. The transition is DISABLED during this sync, otherwise the wheel
+  // would animate from 0° back to the previous landing angle on every reopen.
+  useEffect(() => {
+    if (show && wheelRef.current) {
+      const wheelEl = wheelRef.current;
+      wheelEl.style.transition = 'none';
+      wheelEl.style.transform = `rotate(${rotationRef.current}deg)`;
+      // Force reflow so the no-transition transform commits immediately
+      // eslint-disable-next-line no-unused-expressions
+      void wheelEl.offsetWidth;
+      // Re-enable the CSS transition on the next frame
+      requestAnimationFrame(() => {
+        wheelEl.style.transition = '';
+      });
+    }
+  }, [show]);
+
   // 🕒 COUNTDOWN TIMER — set expiry on first wheel show, persist
   useEffect(() => {
     if (!show) return;
@@ -199,6 +225,20 @@ const DiscountWheel = () => {
     setShow(false);
   };
 
+  // 🛠️ SPIN FIX #3 (THE BULLETPROOF FIX):
+  // • Pick winner FIRST via weighted random.
+  // • Compute the FINAL rotation by:
+  //     (a) finding where the wheel currently sits (mod 360)
+  //     (b) finding where it NEEDS to sit so the winner segment's center
+  //         lands under the top pointer
+  //     (c) adding only a FORWARD delta + 6–8 extra full spins
+  //   This guarantees the wheel ALWAYS spins forward, every time.
+  // • Apply the new transform DIRECTLY on the DOM node (not via React state).
+  //   A forced reflow (`void el.offsetWidth`) is read between the "old" and
+  //   "new" transform so the browser's compositor registers two distinct
+  //   paint states and the CSS transition reliably fires.
+  //   (React 18 batches state updates; relying on setState + double-rAF is
+  //   flaky and skips the transition on some engines.)
   const spinWheel = () => {
     if (spinning) return;
     setSpinning(true);
@@ -212,27 +252,59 @@ const DiscountWheel = () => {
 
     const numSegments = prizes.length;
     const winnerIndex = pickWeightedPrize(prizes);
-
     const segmentAngle = 360 / numSegments;
+
+    // Where the wheel is right now (mod 360, always positive)
+    const currentRotation = rotationRef.current;
+    const currentMod = ((currentRotation % 360) + 360) % 360;
+
+    // The winner segment i occupies angles [i*segmentAngle, (i+1)*segmentAngle).
+    // Its CENTER is at i*segmentAngle + segmentAngle/2 (measured clockwise from
+    // the top pointer). To bring that center UNDER the pointer (i.e. to 0°),
+    // the wheel must rotate by  -(i*segmentAngle + segmentAngle/2).
+    // Express as a positive mod-360 value:
+    const targetMod = (360 - (winnerIndex * segmentAngle + segmentAngle / 2) + 360) % 360;
+
+    // Forward delta from current to target (always >= 0, < 360)
+    const deltaToTarget = (targetMod - currentMod + 360) % 360;
+
+    // 6–8 extra full spins for visual drama
     const extraSpins = 6 + Math.floor(Math.random() * 3);
-    // Pointer is at TOP (12 o'clock = 0deg). Wheel rotates clockwise.
-    // To bring segment `winnerIndex` to the top, we need to rotate by:
-    //   extraSpins * 360 - (winnerIndex * segmentAngle + segmentAngle/2)
-    const targetAngle = extraSpins * 360 - (winnerIndex * segmentAngle + segmentAngle / 2);
 
-    // 🛠️ SPIN FIX (bulletproof): Apply rotation in the NEXT animation frame.
-    // Double rAF guarantees the browser paints the "spinning" class first,
-    // THEN applies the new transform value in a separate frame — so the CSS
-    // transition fires reliably on every browser. Without this, React batches
-    // setSpinning + setRotation into one render and some engines skip the
-    // transition (MDN: "Transition effects are not applied when the transition
-    // property is changed in the same frame").
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setRotation(targetAngle);
-      });
-    });
+    // Accumulate: new rotation is ALWAYS greater than the last
+    const newRotation = currentRotation + extraSpins * 360 + deltaToTarget;
+    rotationRef.current = newRotation;
 
+    // === BULLETPROOF DOM MANIPULATION ===
+    const wheelEl = wheelRef.current;
+    if (wheelEl) {
+      // 0) EXPLICITLY set the transition BEFORE applying the new transform.
+      //    This guards against the reopen useEffect (or any other code) having
+      //    left `transition: none` on the element. If that were still set, the
+      //    spin would jump instantly with no animation. Setting it here means
+      //    the 4.5s cubic-bezier transition is ALWAYS active when we apply the
+      //    new rotation below.
+      wheelEl.style.transition = 'transform 4.5s cubic-bezier(0.17, 0.67, 0.16, 1)';
+
+      // 1) Force a reflow so the browser commits the CURRENT transform value
+      //    before we overwrite it. Without this, some engines coalesce the
+      //    old+new transform into one paint and skip the transition entirely.
+      // eslint-disable-next-line no-unused-expressions
+      void wheelEl.offsetWidth;
+
+      // 2) Apply the NEW transform. The browser now animates from old → new.
+      wheelEl.style.transform = `rotate(${newRotation}deg)`;
+
+      // Debug log — remove after confirming spin works.
+      // If you see this in Console with the right newRotation value but the
+      // wheel still doesn't move, the issue is CSS (transition overridden).
+      console.log('[DiscountWheel] spin → winnerIndex:', winnerIndex,
+        '| newRotation:', newRotation, '| transform set.');
+    } else {
+      console.warn('[DiscountWheel] wheelRef.current is NULL — wheel div not found.');
+    }
+
+    // Stop tick sounds just before the wheel finishes (matches transition end)
     setTimeout(() => {
       if (tickIntervalRef.current) {
         clearInterval(tickIntervalRef.current);
@@ -240,7 +312,7 @@ const DiscountWheel = () => {
       }
     }, 4400);
 
-    // ✅ Reveal prize based on actual weighted random selection
+    // Reveal the prize right after the 4.5s spin completes
     setTimeout(() => {
       const wonPrize = prizes[winnerIndex];
       setSpinning(false);
@@ -338,7 +410,6 @@ const DiscountWheel = () => {
       {/* CELEBRATION OVERLAY */}
       {showCelebration && (
         <div className={`celebration-overlay ${result?.isGrandPrize ? 'grand-prize' : ''}`}>
-          {/* 🚀 PERF: Reduced from 20 → 12 balloons for smoother animation */}
           {[...Array(12)].map((_, i) => (
             <div
               key={`balloon-${i}`}
@@ -353,7 +424,6 @@ const DiscountWheel = () => {
               {['🎉', '🎊', '✨', '⭐'][i % 4]}
             </div>
           ))}
-          {/* 🚀 PERF: Reduced from 60/100 → 40/60 confetti for smoother FPS */}
           {[...Array(result?.isGrandPrize ? 60 : 40)].map((_, i) => (
             <div
               key={`confetti-${i}`}
@@ -415,19 +485,18 @@ const DiscountWheel = () => {
 
             <div className="wheel-glow-ring"></div>
 
+            {/*
+              🛠️ SPIN FIX #4:
+              NO inline `transform` here. The transform is owned entirely by the
+              `spinWheel` function via direct DOM manipulation (wheelRef.current.style.transform).
+              React re-renders therefore never reset/clobber the wheel's rotation.
+              `will-change: transform` keeps GPU compositing on for a smooth 4.5s spin.
+            */}
             <div
               ref={wheelRef}
               className={`wheel ${spinning ? 'spinning' : ''}`}
               style={{
-                transform: `rotate(${rotation}deg)`,
-                // 🛠️ SPIN FIX: Do NOT toggle transitionDuration here.
-                // Changing the transition property in the same frame as the
-                // transform value causes the browser to SKIP the animation
-                // (MDN: "Transition effects are not applied when the transition
-                // property is changed"). The transition is defined once in CSS
-                // (.wheel { transition: transform 4.5s ... }) and stays active.
                 willChange: 'transform',
-                translateZ: 0,
                 backfaceVisibility: 'hidden',
               }}
             >
