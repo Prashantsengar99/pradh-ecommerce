@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+
+/* ===== GLOBAL NUMBER FIX — sab numbers even width + proper format ===== */
+body {
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: 'lnum' 1, 'tnum' 1;
+}
 /* ============================================
    GLOBAL RESET — MULTI-DEVICE
    ============================================ */

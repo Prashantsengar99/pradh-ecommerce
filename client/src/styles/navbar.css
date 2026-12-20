@@ -1094,3 +1094,122 @@ html.dark-mode .darkmode-mobile-menu {
   border-color: rgba(245, 240, 235, 0.08);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.40);
 }
+
+/* ===== Bottom nav bell wrapper (mobile) ===== */
+.bottom-nav-bell-mobile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  padding: 9px 4px 7px;
+  min-height: 60px;
+  position: relative;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  font-family: var(--pf-font-body);
+}
+
+.bottom-nav-bell-mobile .bottom-nav-label {
+  margin-top: 2px;
+  color: var(--pf-text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .bottom-nav-bell-mobile {
+    min-height: 58px;
+    padding: 8px 2px 6px;
+  }
+  .bottom-nav-bell-mobile .bottom-nav-label {
+    font-size: 9px;
+  }
+}
+/* =====================================================================
+   NOTIFICATION BELL — THEME FIX
+   Bell ab bilkul Account/Cart icons jaisa: same size, same color,
+   same gold hover, aur badge bhi cart badge jaisa GOLD.
+   ===================================================================== */
+
+/* ---------- DESKTOP (top navbar) ---------- */
+.navbar .nav-bell-desktop {
+  display: flex;
+  align-items: center;
+}
+
+.navbar .nav-bell-desktop > button,
+.navbar .nav-bell-desktop > .notification-bell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 14px;
+  min-width: 44px;
+  min-height: 44px;
+  background: transparent;
+  border: none;
+  border-radius: var(--pf-radius-sm);
+  color: var(--pf-text-soft);
+  cursor: pointer;
+  font-family: var(--pf-font-body);
+  transition: color var(--pf-dur) var(--pf-ease),
+              background var(--pf-dur) var(--pf-ease);
+}
+
+.navbar .nav-bell-desktop > button:hover,
+.navbar .nav-bell-desktop > .notification-bell:hover {
+  color: var(--pf-gold-deep);
+  background: rgba(196, 154, 69, 0.08);
+}
+
+.navbar .nav-bell-desktop > button svg,
+.navbar .nav-bell-desktop > .notification-bell svg {
+  font-size: 17px;
+  color: inherit;
+}
+
+/* ---------- MOBILE (bottom nav) ---------- */
+.bottom-nav .bottom-nav-bell-mobile > button,
+.bottom-nav .bottom-nav-bell-mobile > .notification-bell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--pf-text-muted);
+  cursor: pointer;
+  padding: 0;
+  transition: color var(--pf-dur) var(--pf-ease);
+}
+
+.bottom-nav .bottom-nav-bell-mobile > button svg,
+.bottom-nav .bottom-nav-bell-mobile > .notification-bell svg {
+  font-size: 18px;
+  color: inherit;
+}
+
+@media (max-width: 400px) {
+  .bottom-nav .bottom-nav-bell-mobile > button svg,
+  .bottom-nav .bottom-nav-bell-mobile > .notification-bell svg {
+    font-size: 17px;
+  }
+}
+
+/* ---------- Unread badge: cart badge jaisa GOLD (pehle alag color tha) ---------- */
+.navbar .nav-bell-desktop [class*="badge"],
+.bottom-nav .bottom-nav-bell-mobile [class*="badge"] {
+  background: linear-gradient(135deg, var(--pf-gold) 0%, var(--pf-gold-deep) 100%) !important;
+  color: var(--pf-white) !important;
+  border: 1.5px solid var(--pf-cream);
+  box-shadow: 0 2px 6px rgba(196, 154, 69, 0.3);
+}
+
+/* ---------- Tablet (601-900px): top bell hide, kyunki bottom nav me Alerts already hai ---------- */
+@media (max-width: 900px) {
+  .navbar .nav-bell-desktop {
+    display: none;
+  }
+}

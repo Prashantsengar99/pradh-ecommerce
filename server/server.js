@@ -84,6 +84,9 @@ const productSchema = new mongoose.Schema({
   description: String,
   category: String,
   image: String,
+  // 🛠️ MULTI-IMAGE GALLERY: main `image` ke alaawa extra product photos.
+  // Frontend (AdminPanel.jsx) se array aata hai, deduplication wahi hoti hai.
+  images: { type: [String], default: [] },
   stock: { type: Number, default: 0 },
   maxPurchasePerUser: { type: Number, default: 0 },
   status: { type: String, default: 'active' },
@@ -119,6 +122,7 @@ const orderSchema = new mongoose.Schema({
     status: String,
     timestamp: Date,
     description: String,
+    location: { type: String, default: '' }, // 🆕 MAP: current city name (e.g. "Delhi")
     updatedBy: { type: String, default: 'system' },
   }],
   trackingNumber: { type: String, default: '' },
@@ -1592,7 +1596,7 @@ app.get('/api/products/:id/related', async (req, res) => {
 
 app.post('/api/admin/products', verifyAdminToken, async (req, res) => {
   try {
-    const { name, price, description, category, image, stock, maxPurchasePerUser } = req.body;
+    const { name, price, description, category, image, images, stock, maxPurchasePerUser } = req.body;
     if (!name || !price) {
       return res.status(400).json({ success: false, error: 'Name and price are required' });
     }
@@ -1603,6 +1607,12 @@ app.post('/api/admin/products', verifyAdminToken, async (req, res) => {
       description: description || '',
       category: category || 'General',
       image: image || 'product.jpeg',
+      // 🛠️ Gallery images array save (frontend se deduplicated aata hai,
+      // phir bhi yahan ek baar aur unique kar lete hain — safety net).
+      images: Array.isArray(images)
+        ? images.filter((img) => typeof img === 'string' && img.trim())
+                .filter((img, i, arr) => arr.indexOf(img) === i)
+        : [],
       stock: parseInt(stock) || 0,
       maxPurchasePerUser: parseInt(maxPurchasePerUser) || 0,
       status: 'active',
@@ -1617,7 +1627,7 @@ app.post('/api/admin/products', verifyAdminToken, async (req, res) => {
 app.put('/api/admin/products/:id', verifyAdminToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, price, description, category, image, stock, maxPurchasePerUser, status } = req.body;
+    const { name, price, description, category, image, images, stock, maxPurchasePerUser, status } = req.body;
     const product = await Product.findOne({ id });
     if (!product) {
       return res.status(404).json({ success: false, error: 'Product not found' });
@@ -1627,6 +1637,17 @@ app.put('/api/admin/products/:id', verifyAdminToken, async (req, res) => {
     if (description) product.description = description;
     if (category) product.category = category;
     if (image) product.image = image;
+    // 🛠️ Gallery images update — agar req.body me images field aaya hai
+    // (chahe empty array ho) to update karo. Frontend se deduplicated aata
+    // hai, phir bhi yahan safety net deduplication lagate hain.
+    if (images !== undefined) {
+      const cleanImages = Array.isArray(images)
+        ? images
+            .filter((img) => typeof img === 'string' && img.trim())
+            .filter((img, i, arr) => arr.indexOf(img) === i)
+        : [];
+      product.images = cleanImages;
+    }
     if (stock !== undefined) product.stock = parseInt(stock);
     if (maxPurchasePerUser !== undefined) product.maxPurchasePerUser = parseInt(maxPurchasePerUser);
     if (status) product.status = status;
@@ -1858,7 +1879,7 @@ const EXCEPTIONAL_STATUSES = ['cancelled', 'return_requested', 'returned', 'refu
 app.put('/api/orders/:id', verifyAdminToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, cancellation_reason } = req.body;
+    const { status, cancellation_reason, location } = req.body;
 
     const order = await Order.findOne({ id });
     if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
@@ -1877,6 +1898,7 @@ app.put('/api/orders/:id', verifyAdminToken, async (req, res) => {
         status,
         timestamp: new Date(),
         description: info.desc,
+        location: location || '', // 🆕 MAP: admin bhej sakta hai, else empty
         updatedBy: 'admin',
       });
       order.status = status;
@@ -2660,6 +2682,15 @@ app.get('/api/order/track/:orderId', async (req, res) => {
       currentStatusIndex: DELIVERY_FLOW.indexOf(currentStatus),
       progress,
       trackingHistory: order.trackingHistory || [],
+      // 🆕 MAP FIELDS — TrackingMap.jsx inka use karta hai
+      currentLocation: order.trackingHistory?.length
+        ? [...order.trackingHistory].reverse().find((h) => h.location && h.location.trim())?.location || ''
+        : '',
+      destinationCity: order.customer?.city
+        || (order.customer?.address
+          ? (order.customer.address.split(',').map((s) => s.trim()).filter(Boolean).slice(-2, -1)[0] || '')
+          : '')
+        || '',
     });
   } catch (error) {
     console.error('Error tracking order:', error);
@@ -3345,6 +3376,8 @@ app.put('/api/announcement-settings', verifyAdminToken, async (req, res) => {
 // ============================================
 // START SERVER
 // ============================================
+app.use('/api/notifications', require('./routes/notifications'));
+
 app.listen(PORT, () => {
   console.log('\n🚀 Server running on http://localhost:' + PORT);
   console.log('📦 Database: MongoDB Atlas');
@@ -3352,4 +3385,157 @@ app.listen(PORT, () => {
   console.log('✅ Current Delivery Charge: ₹' + deliverySettings.deliveryCharge);
   console.log('✅ Free Delivery Threshold: ₹' + deliverySettings.freeDeliveryThreshold);
   console.log('✅ Server is ready!\n');
+});
+
+
+
+
+
+
+
+
+// =============================================================
+// SEO ADDON — Dynamic Sitemap + robots.txt routes for Express backend
+// PRADH DESI FUEL
+//
+// Kaise use kare:
+// 1. Apne server/server.js ke sabse upar (jahan baaki require() hote hain)
+//    ye line add karo (agar server.js me Product model already imported
+//    nahi hai):
+//        const Product = require('./models/Product');
+//    Phir neeche diya gaya poora route code server.js me paste kar do
+//    (app.use(...) wale routes ke baad, app.listen() se pehle).
+// 2. FRONTEND_URL ko apne actual frontend domain se replace karo.
+// 3. Agar tum chaaho ki sitemap backend se serve ho (taaki product pages
+//    automatically add ho jaayein), to:
+//    - Vercel me ek rewrite rule add karo: /sitemap.xml -> backend URL
+//      (vercel.json me: { "rewrites": [{ "source": "/sitemap.xml",
+//        "destination": "https://YOUR-BACKEND.onrender.com/sitemap.xml" }] })
+//    - Ya phir GSC me backend ka sitemap URL directly submit karo
+//      (cross-domain verification chahiye).
+//
+// Agar dynamic sitemap nahi chahiye, to ye file ignore kar do —
+// static sitemap.xml (client/public/ me) already kaam karegi.
+// =============================================================
+
+const FRONTEND_URL = 'https://pradh-ecommerce.vercel.app';
+
+// ---------- Product model import ----------
+// IMPORTANT: agar server.js me Product model already require nahi hua, to
+// ye line zaroori hai — warna /sitemap.xml route pe "Product is not defined"
+// error aayega. Path apne structure ke hisaab se theek karo.
+
+// ---------- Dynamic sitemap.xml ----------
+// Ye route DB se saare active products nikal kar ek proper sitemap banata hai.
+// Static pages + product pages dono include hote hain.
+app.get('/sitemap.xml', async (req, res) => {
+  try {
+    // Static pages (App.jsx ke actual routes se verify kiye gaye)
+    const staticPages = [
+      { path: '/', priority: '1.0', changefreq: 'daily' },
+      { path: '/products', priority: '0.9', changefreq: 'daily' },
+      { path: '/about', priority: '0.6', changefreq: 'monthly' },
+      { path: '/contact', priority: '0.6', changefreq: 'monthly' },
+    ];
+
+    // Saare active products DB se lo
+    const products = await Product.find({ status: 'active' })
+      .select('id name updatedAt')
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    const today = new Date().toISOString().split('T')[0];
+
+    // XML build karo
+    let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+    xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
+
+    // Static pages
+    staticPages.forEach((page) => {
+      xml += '  <url>\n';
+      xml += `    <loc>${FRONTEND_URL}${page.path}</loc>\n`;
+      xml += `    <lastmod>${today}</lastmod>\n`;
+      xml += `    <changefreq>${page.changefreq}</changefreq>\n`;
+      xml += `    <priority>${page.priority}</priority>\n`;
+      xml += '  </url>\n';
+    });
+
+    // Product pages (har product ka URL)
+    products.forEach((p) => {
+      const lastmod = p.updatedAt
+        ? new Date(p.updatedAt).toISOString().split('T')[0]
+        : today;
+      xml += '  <url>\n';
+      xml += `    <loc>${FRONTEND_URL}/product/${p.id}</loc>\n`;
+      xml += `    <lastmod>${lastmod}</lastmod>\n`;
+      xml += `    <changefreq>weekly</changefreq>\n`;
+      xml += `    <priority>0.8</priority>\n`;
+      xml += '  </url>\n';
+    });
+
+    xml += '</urlset>';
+
+    res.set('Content-Type', 'application/xml');
+    res.set('Cache-Control', 'public, max-age=3600'); // 1 ghanta cache
+    res.send(xml);
+  } catch (error) {
+    console.error('Sitemap generation error:', error);
+    res.status(500).send('<!-- sitemap error -->');
+  }
+});
+
+// ---------- Dynamic robots.txt (optional — agar backend se serve karna hai) ----------
+app.get('/robots-backend.txt', (req, res) => {
+  const robots = `User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /admin/panel
+Disallow: /cart
+Disallow: /payment
+Disallow: /api/
+Disallow: /login
+Disallow: /signup
+Disallow: /account
+Disallow: /dashboard
+
+Sitemap: ${FRONTEND_URL}/sitemap.xml
+`;
+  res.set('Content-Type', 'text/plain');
+  res.send(robots);
+});
+
+// ---------- Product JSON-LD endpoint (optional — frontend isse meta data le sakta hai) ----------
+// Frontend ProductDetail.jsx me react-helmet ke through product-specific
+// structured data inject karne ke liye ye endpoint use kar sakte ho.
+app.get('/api/products/:id/seo', async (req, res) => {
+  try {
+    const product = await Product.findOne({ id: req.params.id, status: 'active' });
+    if (!product) {
+      return res.status(404).json({ success: false, error: 'Product not found' });
+    }
+    const jsonLd = {
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: product.name,
+      image: [`${FRONTEND_URL}/${product.image}`],
+      description: product.description || product.name,
+      brand: { '@type': 'Brand', name: 'PRADH DESI FUEL' },
+      sku: product.id,
+      offers: {
+        '@type': 'Offer',
+        url: `${FRONTEND_URL}/product/${product.id}`,
+        priceCurrency: 'INR',
+        price: String(product.price),
+        availability:
+          product.stock > 0
+            ? 'https://schema.org/InStock'
+            : 'https://schema.org/OutOfStock',
+        seller: { '@type': 'Organization', name: 'PRADH DESI FUEL' },
+      },
+    };
+    res.json({ success: true, jsonLd });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
 });

@@ -2936,3 +2936,27 @@ body:has(.dashboard-wrapper) {
     gap: 0;
   }
 }
+
+
+/* ============================================
+   ♻️ PATCH: Wishlist buttons — clear Remove/Add
+   ============================================ */
+.wishlist-btn.remove {
+  background: var(--pf-white, #FFFFFF);
+  border: 1.5px solid #dc2626;
+  color: #dc2626;
+}
+.wishlist-btn.remove:hover {
+  background: #dc2626;
+  color: var(--pf-white, #FFFFFF);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.30);
+}
+.wishlist-btn.add {
+  flex: 1.2;
+}
+.wishlist-remove {
+  width: 36px;
+  height: 36px;
+  z-index: 3;
+}

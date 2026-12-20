@@ -1,0 +1,158 @@
+/* ============================================================
+   🗺️ TRACKING MAP STYLES — PRADH DESI FUEL
+   tracking-map/trackingMap.css — Leaflet map ke container + legend
+   Warm Editorial Luxury theme ke saath match karta hai.
+   ============================================================ */
+
+.tracking-map-wrapper {
+  margin: 20px 0;
+  padding: 16px;
+  background: var(--pf-cream, #F8F5EF);
+  border: 1px solid var(--pf-border, rgba(57, 37, 27, 0.10));
+  border-radius: var(--pf-radius, 16px);
+  box-shadow: var(--pf-shadow-sm, 0 2px 8px rgba(57, 37, 27, 0.06));
+}
+
+/* Header — title + legend */
+.tracking-map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--pf-border, rgba(57, 37, 27, 0.10));
+}
+
+.tracking-map-title {
+  font-family: var(--pf-font-display, 'Playfair Display', serif);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--pf-chocolate, #39251B);
+  letter-spacing: -0.3px;
+}
+
+/* Status badge — shows current location label */
+.tracking-map-status {
+  font-family: var(--pf-font-body, 'Inter', sans-serif);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pf-gold-deep, #A67C2E);
+  background: rgba(196, 154, 69, 0.12);
+  padding: 4px 10px;
+  border-radius: var(--pf-radius-pill, 999px);
+  border: 1px solid rgba(196, 154, 69, 0.25);
+  white-space: nowrap;
+}
+
+.tracking-map-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--pf-text-muted, #8A7560);
+  font-weight: 500;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.legend-dot.source { background: #A67C2E; }
+.legend-dot.current { background: #3b82f6; }
+.legend-dot.dest { background: #dc2626; }
+
+/* Map canvas — Leaflet yahi pe render hota hai */
+.tracking-map-canvas {
+  width: 100%;
+  height: 320px;
+  border-radius: var(--pf-radius-sm, 10px);
+  overflow: hidden;
+  border: 1px solid var(--pf-border, rgba(57, 37, 27, 0.10));
+  background: #E9DFD1; /* beige placeholder jab tiles load ho rahe ho */
+  z-index: 1; /* modal ke andar safe */
+}
+
+/* Mobile pe map chhota */
+@media (max-width: 768px) {
+  .tracking-map-canvas {
+    height: 260px;
+  }
+  .tracking-map-title {
+    font-size: 16px;
+  }
+  .tracking-map-legend {
+    gap: 10px;
+  }
+  .legend-item {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 480px) {
+  .tracking-map-canvas {
+    height: 220px;
+  }
+}
+
+/* Note below map */
+.tracking-map-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--pf-text-muted, #8A7560);
+  text-align: center;
+  line-height: 1.5;
+}
+
+/* 🎨 Leaflet marker custom style — divIcon ke wrapper */
+.pradh-tracking-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+/* Leaflet popups ko warm theme ke saath */
+.leaflet-popup-content-wrapper {
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(57, 37, 27, 0.15);
+  font-family: var(--pf-font-body, 'Inter', sans-serif);
+}
+
+.leaflet-popup-content {
+  margin: 10px 14px;
+  font-size: 13px;
+  color: var(--pf-chocolate, #39251B);
+  line-height: 1.4;
+}
+
+.leaflet-popup-tip {
+  box-shadow: 0 6px 20px rgba(57, 37, 27, 0.15);
+}
+
+/* Attribution chhota + subtle */
+.leaflet-container .leaflet-control-attribution {
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.7);
+  padding: 2px 6px;
+}
+
+/* Zoom controls — gold theme */
+.leaflet-bar a {
+  background: var(--pf-white, #fff);
+  color: var(--pf-chocolate, #39251B);
+  border-bottom: 1px solid var(--pf-border, rgba(57, 37, 27, 0.10));
+}
+
+.leaflet-bar a:hover {
+  background: var(--pf-cream, #F8F5EF);
+  color: var(--pf-gold-deep, #A67C2E);
+}

@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FaSearch, FaShoppingCart, FaUser, FaHome, FaBox, FaLeaf, FaEnvelope, FaShoppingBag, FaTimes, FaMoon, FaSun, FaMagic } from 'react-icons/fa';
+import { FaSearch, FaShoppingCart, FaUser, FaHome, FaBox, FaEnvelope, FaShoppingBag, FaTimes, FaMoon, FaSun, FaMagic } from 'react-icons/fa';
 import { apiFetch } from '../../services/api';
 import { useDarkMode } from '../../hooks/useDarkMode';
+import NotificationBell from './NotificationBell';
 import '../../styles/navbar.css';
+import '../../styles/notification.css';
 
 const Navbar = () => {
   const [scrolled, setScrolled] = useState(false);
@@ -19,17 +21,14 @@ const Navbar = () => {
   const navigate = useNavigate();
   const searchRef = useRef(null);
   const suggestionsRef = useRef(null);
-  const darkMenuRef = useRef(null);        // desktop dropdown
-  const darkMobileMenuRef = useRef(null);  // mobile menu — SEPARATE ref!
+  const darkMenuRef = useRef(null);
 
-  // Scroll effect
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Cart count
   useEffect(() => {
     const updateCart = () => {
       try {
@@ -49,7 +48,6 @@ const Navbar = () => {
     };
   }, []);
 
-  // Fetch products for search
   useEffect(() => {
     const fetchProducts = async () => {
       try {
@@ -75,7 +73,6 @@ const Navbar = () => {
     fetchProducts();
   }, []);
 
-  // Live search filtering
   useEffect(() => {
     if (!searchQuery.trim() || searchQuery.trim().length < 2) {
       setSuggestions([]);
@@ -96,20 +93,15 @@ const Navbar = () => {
     setHighlightedIndex(-1);
   }, [searchQuery, allProducts]);
 
-  // Click outside → close (uses 'click' NOT 'mousedown' — mousedown fires before button onClick)
   useEffect(() => {
     const handleClickOutside = (e) => {
-      // Close search suggestions
       if (
         searchRef.current && !searchRef.current.contains(e.target) &&
         suggestionsRef.current && !suggestionsRef.current.contains(e.target)
       ) {
         setShowSuggestions(false);
       }
-      // Close dark mode menu — check BOTH refs
-      const clickedInsideDesktop = darkMenuRef.current && darkMenuRef.current.contains(e.target);
-      const clickedInsideMobile = darkMobileMenuRef.current && darkMobileMenuRef.current.contains(e.target);
-      if (!clickedInsideDesktop && !clickedInsideMobile) {
+      if (darkMenuRef.current && !darkMenuRef.current.contains(e.target)) {
         setDarkMenuOpen(false);
       }
     };
@@ -168,16 +160,14 @@ const Navbar = () => {
   const navLinks = [
     { path: '/', label: 'Home', icon: <FaHome /> },
     { path: '/products', label: 'Products', icon: <FaBox /> },
-    { path: '/about', label: 'Story', icon: <FaLeaf /> },
     { path: '/contact', label: 'Contact', icon: <FaEnvelope /> },
   ];
 
   return (
     <>
-      {/* ===== TOP NAVBAR ===== */}
+      {/* ===== TOP NAVBAR (Desktop) ===== */}
       <header className={`navbar ${scrolled ? 'scrolled' : ''}`}>
         <div className="navbar-inner">
-          {/* Logo */}
           <Link to="/" className="nav-logo">
             <img src="/logo.jpeg" alt="PRADH Logo" loading="lazy" />
             <div className="logo-text">
@@ -186,7 +176,6 @@ const Navbar = () => {
             </div>
           </Link>
 
-          {/* Search Bar with Live Suggestions */}
           <div className="nav-search-wrapper" ref={searchRef}>
             <form className="nav-search" onSubmit={handleSearch}>
               <FaSearch className="search-icon" />
@@ -213,7 +202,6 @@ const Navbar = () => {
               <button type="submit">Search</button>
             </form>
 
-            {/* Live Suggestions Dropdown */}
             {showSuggestions && suggestions.length > 0 && (
               <div className="search-suggestions" ref={suggestionsRef}>
                 <div className="suggestions-header">
@@ -249,7 +237,6 @@ const Navbar = () => {
               </div>
             )}
 
-            {/* No results */}
             {showSuggestions && searchQuery.trim().length >= 2 && suggestions.length === 0 && (
               <div className="search-suggestions">
                 <div className="no-suggestions">
@@ -261,7 +248,6 @@ const Navbar = () => {
             )}
           </div>
 
-          {/* Right — Desktop Nav Links + Account + Cart + Dark Mode */}
           <div className="nav-right">
             <ul className="nav-links-desktop">
               {navLinks.map((link) => (
@@ -278,13 +264,16 @@ const Navbar = () => {
               <span className="icon-label">Account</span>
             </Link>
 
+            <div className="nav-bell-desktop">
+              <NotificationBell />
+            </div>
+
             <Link to="/cart" className="nav-icon-btn cart-btn" title="Cart">
               <FaShoppingCart />
               <span className="icon-label">Cart</span>
               {cartCount > 0 && <span className="cart-badge">{cartCount}</span>}
             </Link>
 
-            {/* 🌙 Dark Mode Pro — Dropdown inside navbar */}
             <div className="darkmode-dropdown-wrapper" ref={darkMenuRef}>
               <button
                 className="darkmode-toggle"
@@ -324,7 +313,7 @@ const Navbar = () => {
         </div>
       </header>
 
-      {/* ===== BOTTOM NAVIGATION (Mobile only) ===== */}
+      {/* ===== BOTTOM NAV (Mobile) — Order: Home, Products, Contact, Alerts, Account, Cart ===== */}
       <nav className="bottom-nav">
         {navLinks.map((link) => (
           <Link
@@ -336,13 +325,22 @@ const Navbar = () => {
             <span className="bottom-nav-label">{link.label}</span>
           </Link>
         ))}
+
+        <div className="bottom-nav-bell-mobile">
+          <NotificationBell />
+          <span className="bottom-nav-label">Alerts</span>
+        </div>
+
         <Link
           to="/account"
           className={`bottom-nav-item ${isActive('/account') ? 'active' : ''}`}
         >
-          <span className="bottom-nav-icon"><FaUser /></span>
+          <span className="bottom-nav-icon">
+            <FaUser />
+          </span>
           <span className="bottom-nav-label">Account</span>
         </Link>
+
         <Link
           to="/cart"
           className={`bottom-nav-item ${isActive('/cart') ? 'active' : ''}`}
@@ -353,44 +351,6 @@ const Navbar = () => {
           </span>
           <span className="bottom-nav-label">Cart</span>
         </Link>
-
-        {/* 🌙 Dark Mode (mobile bottom nav) */}
-        <button
-          className="bottom-nav-item"
-          onClick={(e) => { e.stopPropagation(); setDarkMenuOpen(!darkMenuOpen); }}
-          style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
-        >
-          <span className="bottom-nav-icon">
-            {mode === 'light' ? <FaSun /> : mode === 'dark' ? <FaMoon /> : <FaMagic />}
-          </span>
-          <span className="bottom-nav-label">Theme</span>
-        </button>
-
-        {/* Mobile dark mode menu — floating */}
-        {darkMenuOpen && (
-          <div className="darkmode-mobile-menu" ref={darkMobileMenuRef}>
-            <div className="darkmode-dropdown-header">Theme</div>
-            <button
-              className={`darkmode-dropdown-item ${mode === 'light' ? 'active' : ''}`}
-              onClick={(e) => handleDarkModeSelect('light', e)}
-            >
-              <FaSun /> Light
-            </button>
-            <button
-              className={`darkmode-dropdown-item ${mode === 'dark' ? 'active' : ''}`}
-              onClick={(e) => handleDarkModeSelect('dark', e)}
-            >
-              <FaMoon /> Dark
-            </button>
-            <button
-              className={`darkmode-dropdown-item ${mode === 'auto' ? 'active' : ''}`}
-              onClick={(e) => handleDarkModeSelect('auto', e)}
-            >
-              <FaMagic /> Auto
-              <span className="darkmode-dropdown-hint">Follows sunset</span>
-            </button>
-          </div>
-        )}
       </nav>
     </>
   );

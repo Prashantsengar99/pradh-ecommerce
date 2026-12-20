@@ -20,9 +20,14 @@ import {
 } from '../utils/authSecurity';
 import '/src/styles/dashboard.css';
 import '/src/styles/tracking.css';
+import TrackingMap from '../components/TrackingMap';
+import '../styles/trackingMap.css';
+import { checkWishlistReminders, cancelWishlistReminder, ensureWishlistReminder, getPrefs, setPref, subscribePush, unsubscribePush, isPushSubscribed, getPermissionStatus, requestPermission } from '../utils/notificationService';
+import { useDarkMode } from '../hooks/useDarkMode';
 
 const Dashboard = () => {
   const navigate = useNavigate();
+  const { mode, setMode } = useDarkMode();
   const [activeTab, setActiveTab] = useState('orders');
   const [user, setUser] = useState(null);
   const [orders, setOrders] = useState([]);
@@ -143,12 +148,22 @@ const Dashboard = () => {
       try {
         const saved = JSON.parse(localStorage.getItem('wishlist') || '[]');
         setWishlist(saved);
+        // 🔔 Wishlist ke saare items ke liye reminder auto-schedule (agar pehle se nahi hai)
+        saved.forEach((item) => ensureWishlistReminder(item.id, item.name));
       } catch { setWishlist([]); }
 
       setLoading(false);
     };
 
     fetchAll();
+  }, []);
+
+  // 🔔 NOTIFICATION SYSTEM — wishlist reminders check
+  // Mount par overdue reminders fire karo + har 1 minute check karo
+  useEffect(() => {
+    checkWishlistReminders();
+    const interval = setInterval(() => checkWishlistReminders(), 60 * 1000);
+    return () => clearInterval(interval);
   }, []);
 
   // 🛡️ FETCH SESSIONS — called when Security tab is opened
@@ -634,11 +649,20 @@ const Dashboard = () => {
   };
 
   const removeFromWishlist = (id) => {
-    const newWishlist = wishlist.filter((item) => item.id !== id);
+    // 🛡️ id variants (id / _id / productId) — robust match, delete guaranteed
+    const target = String(id ?? '');
+    const newWishlist = wishlist.filter(
+      (item) => String(item.id ?? item._id ?? item.productId ?? '') !== target
+    );
+    if (newWishlist.length === wishlist.length) {
+      toast.error('Item wishlist mein nahi mila');
+      return;
+    }
     setWishlist(newWishlist);
     localStorage.setItem('wishlist', JSON.stringify(newWishlist));
+    cancelWishlistReminder(id); // 🔔 notification reminder bhi cancel
     window.dispatchEvent(new Event('storage'));
-    toast.success('Removed from wishlist');
+    toast.success('Removed from wishlist 🗑️');
   };
 
   const addToCart = (item) => {
@@ -991,7 +1015,11 @@ const Dashboard = () => {
                             alt={item.name}
                             onError={(e) => (e.target.src = '/product1.jpeg')}
                           />
-                          <button className="wishlist-remove" onClick={() => removeFromWishlist(item.id)}>
+                          <button
+                            className="wishlist-remove"
+                            onClick={(e) => { e.stopPropagation(); removeFromWishlist(item.id || item._id); }}
+                            title="Wishlist se hatao"
+                          >
                             <FaTrash />
                           </button>
                         </div>
@@ -999,8 +1027,17 @@ const Dashboard = () => {
                           <div className="wishlist-name">{item.name}</div>
                           <div className="wishlist-price">₹{item.price}</div>
                           <div className="wishlist-actions">
-                            <button className="wishlist-btn add" onClick={() => addToCart(item)}>
+                            <button
+                              className="wishlist-btn add"
+                              onClick={(e) => { e.stopPropagation(); addToCart(item); }}
+                            >
                               <FaShoppingCart /> Add
+                            </button>
+                            <button
+                              className="wishlist-btn remove"
+                              onClick={(e) => { e.stopPropagation(); removeFromWishlist(item.id || item._id); }}
+                            >
+                              <FaTrash /> Remove
                             </button>
                           </div>
                         </div>
@@ -1047,6 +1084,9 @@ const Dashboard = () => {
                     ))}
                   </div>
                 )}
+
+                {/* 🔔 NOTIFICATION PREFERENCES — push settings + category toggles */}
+                <NotificationPreferences />
               </>
             )}
 
@@ -1524,8 +1564,12 @@ const Dashboard = () => {
                           </div>
                           <select
                             className="setting-select"
-                            value={preferences.theme}
-                            onChange={(e) => handlePreferenceChange('theme', e.target.value)}
+                            value={mode === 'auto' ? 'system' : mode}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setMode(v === 'system' ? 'auto' : v);
+                              handlePreferenceChange('theme', v);
+                            }}
                             disabled={prefsSaving}
                           >
                             <option value="light">Light</option>
@@ -1686,6 +1730,15 @@ const Dashboard = () => {
                       </div>
                     )}
                   </div>
+                )}
+
+                {/* 🗺️ NEW: Live Route Map — Leaflet */}
+                {!isExceptional && (trackingData.destinationCity || trackingOrder.customer?.city) && (
+                  <TrackingMap
+                    currentCity={trackingData.currentLocation || ''}
+                    destinationCity={trackingData.destinationCity || trackingOrder.customer?.city || ''}
+                    status={trackingOrder.status}
+                  />
                 )}
 
                 {isExceptional && exceptionalStatus && (
@@ -2224,3 +2277,115 @@ const Dashboard = () => {
 };
 
 export default Dashboard;
+
+// ============================================================
+// 🔔 NOTIFICATION PREFERENCES — push enable/disable + category toggles
+// Shown inside Notifications tab in Dashboard.
+// ============================================================
+const NotificationPreferences = () => {
+  const [prefs, setPrefs] = useState(getPrefs());
+  const [perm, setPerm] = useState(getPermissionStatus());
+  const [pushOn, setPushOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = async () => {
+    setPrefs(getPrefs());
+    setPerm(getPermissionStatus());
+    setPushOn(await isPushSubscribed());
+  };
+
+  useEffect(() => {
+    refresh();
+    const onUpdate = () => refresh();
+    window.addEventListener('pradh:notif-update', onUpdate);
+    window.addEventListener('pradh:notif-prefs-update', onUpdate);
+    return () => {
+      window.removeEventListener('pradh:notif-update', onUpdate);
+      window.removeEventListener('pradh:notif-prefs-update', onUpdate);
+    };
+  }, []);
+
+  const togglePref = (key) => {
+    const next = setPref(key, !prefs[key]);
+    setPrefs(next);
+  };
+
+  const handleEnablePush = async () => {
+    setBusy(true);
+    await requestPermission();
+    const r = await subscribePush();
+    await refresh();
+    setBusy(false);
+    if (!r.ok && r.reason === 'denied') {
+      alert('Notifications blocked in browser. Open lock icon in address bar → Site settings → Notifications → Allow, then refresh.');
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setBusy(true);
+    await unsubscribePush();
+    await refresh();
+    setBusy(false);
+  };
+
+  const categories = [
+    { key: 'orderUpdates', label: 'Order Updates', desc: 'Confirm, packed, shipped, out-for-delivery, delivered' },
+    { key: 'wishlist',     label: 'Wishlist Reminders', desc: 'Items left in wishlist for 24+ hours' },
+    { key: 'promo',        label: 'Offers & Promotions', desc: 'Discounts, festival deals, new arrivals' },
+  ];
+
+  return (
+    <div className="notif-prefs-card">
+      <h3 className="notif-prefs-title">🔔 Notification Preferences</h3>
+
+      {/* Push status row */}
+      <div className="notif-prefs-push">
+        <div>
+          <strong>Push Notifications</strong>
+          <span>
+            {perm === 'denied'
+              ? 'Blocked by browser. Enable from browser settings.'
+              : pushOn
+                ? 'Active — alerts reach you even when site is closed.'
+                : 'Off — enable to receive alerts even when site is closed.'}
+          </span>
+        </div>
+        {perm === 'denied' ? (
+          <span className="notif-prefs-badge blocked">Blocked</span>
+        ) : pushOn ? (
+          <button className="notif-prefs-btn danger" onClick={handleDisablePush} disabled={busy}>
+            {busy ? '…' : 'Disable'}
+          </button>
+        ) : (
+          <button className="notif-prefs-btn primary" onClick={handleEnablePush} disabled={busy}>
+            {busy ? 'Enabling…' : 'Enable Push'}
+          </button>
+        )}
+      </div>
+
+      {/* Category toggles */}
+      <div className="notif-prefs-list">
+        {categories.map((c) => (
+          <label key={c.key} className="notif-prefs-row">
+            <div>
+              <strong>{c.label}</strong>
+              <span>{c.desc}</span>
+            </div>
+            <button
+              type="button"
+              className={`notif-prefs-switch ${prefs[c.key] ? 'on' : 'off'}`}
+              onClick={() => togglePref(c.key)}
+              aria-pressed={prefs[c.key]}
+            >
+              <span className="notif-prefs-knob" />
+            </button>
+          </label>
+        ))}
+      </div>
+
+      <p className="notif-prefs-note">
+        Note: Push notifications need a one-time browser permission. On iPhone, use Safari iOS 16.4+ and "Add to Home Screen".
+      </p>
+    </div>
+  );
+};

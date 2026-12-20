@@ -1,0 +1,105 @@
+// ============================================================
+// 🛠️  SERVICE WORKER — handles push events
+// File location: client/public/sw.js  (MUST be in public/)
+//
+// Registered from main.jsx (see App.jsx/main.jsx patch).
+// Listens for:
+//   • 'push'      → show notification (even when site closed!)
+//   • 'notificationclick' → open the URL in payload
+//   • 'pushsubscriptionchange' → re-subscribe
+// ============================================================
+
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+// ----------------------- PUSH EVENT -----------------------
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (e) {
+    payload = { title: 'PRADH DESI FUEL', body: event.data ? event.data.text() : '' };
+  }
+
+  const title = payload.title || 'PRADH DESI FUEL';
+  const options = {
+    body: payload.body || '',
+    icon: payload.icon || '/logo192.png',
+    badge: payload.badge || '/badge-72x72.png',
+    tag: payload.tag || `notif-${Date.now()}`,
+    data: {
+      url: payload.url || '/',
+      type: payload.type || 'info',
+      ...(payload.data || {}),
+    },
+    vibrate: [200, 100, 200],
+    requireInteraction: payload.type === 'order',
+  };
+
+  event.waitUntil(
+    self.registration.showNotification(title, options)
+  );
+});
+
+// ----------------------- NOTIFICATION CLICK -----------------------
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const targetUrl = event.notification.data?.url || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      // Focus existing window if open
+      for (const client of clientList) {
+        if (client.url.includes(self.location.origin)) {
+          client.navigate(targetUrl);
+          return client.focus();
+        }
+      }
+      // Open new window
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
+});
+
+// ----------------------- SUBSCRIPTION CHANGE -----------------------
+// Browser may invalidate subscription — re-subscribe
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      const reg = await self.registration;
+      const newSub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      });
+      const token = null; // re-fetch from client if needed
+      await fetch('/api/notifications/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: newSub }),
+      });
+    })()
+  );
+});
+
+// VAPID key (must match the one in notificationService.js + server/.env)
+const VAPID_PUBLIC_KEY =
+  'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuXkr5gsez7dGzTf7R_l5xYJ1A';
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const output = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    output[i] = rawData.charCodeAt(i);
+  }
+  return output;
+}

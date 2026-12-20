@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { FaTimes } from 'react-icons/fa';
@@ -19,6 +19,8 @@ import AdminPanel from './pages/Admin/AdminPanel';
 import AdminLogin from './pages/Admin/AdminLogin';
 import NotFound from './pages/NotFound';
 import DiscountWheel from './components/common/DiscountWheel';
+import ScrollToTop from './components/ScrollToTop';
+import NotificationPermissionBanner from './components/common/NotificationPermissionBanner';
 
 // 🎨 Festival Theme System (admin-controlled only — no user selector)
 import { FestivalProvider, useFestival } from './festival/FestivalProvider';
@@ -27,6 +29,7 @@ import FestivalIntro from './festival/FestivalIntro';
 import './styles/global.css';
 import './festival/festival.css';
 import './styles/darkmode-pro.css';
+import './styles/notification.css';
 
 // Inner component that uses festival context
 const AppContent = () => {
@@ -84,9 +87,21 @@ const AppContent = () => {
 };
 
 function App() {
+  // 🛎️ Register service worker (required for push notifications — tab-closed alerts)
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((reg) => console.log('SW registered:', reg.scope))
+        .catch((err) => console.warn('SW registration failed:', err));
+    }
+  }, []);
+
   return (
     <FestivalProvider>
       <BrowserRouter>
+        <ScrollToTop />
+        <NotificationPermissionBanner />
         <Toaster position="bottom-right" />
         <AppContent />
       </BrowserRouter>
