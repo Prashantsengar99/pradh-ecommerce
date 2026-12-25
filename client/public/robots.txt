@@ -1,5 +1,14 @@
+# PRADH DESI FUEL — robots.txt (pradh-fix)
 User-agent: *
 Allow: /
 Disallow: /admin
+Disallow: /admin/
+Disallow: /cart
+Disallow: /payment
+Disallow: /dashboard
+Disallow: /account
+Disallow: /login
+Disallow: /signup
+Disallow: /api/
 
 Sitemap: https://pradh-ecommerce.vercel.app/sitemap.xml

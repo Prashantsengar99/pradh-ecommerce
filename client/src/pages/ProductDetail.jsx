@@ -80,6 +80,76 @@ const ProductDetail = () => {
   const [reviewerName, setReviewerName] = useState('');
   const [reviewComment, setReviewComment] = useState('');
   const [reviewMessage, setReviewMessage] = useState('');
+
+  // 🛡️ SEO (pradh-fix): product title + canonical + Product & FAQ JSON-LD
+  useEffect(() => {
+    if (!product || !id) return;
+    try {
+      const origin = 'https://pradh-ecommerce.vercel.app';
+      const url = origin + '/product/' + id;
+      const imgAbs = (p) => (p ? origin + '/' + String(p).replace(/^\//, '') : origin + '/logo.jpeg');
+      const title = product.name + ' | PRADH DESI FUEL';
+      const desc = product.description || product.name;
+      document.title = title;
+      const setMeta = (attr, key, content) => {
+        let el = document.head.querySelector('meta[' + attr + '="' + key + '"]');
+        if (!el) { el = document.createElement('meta'); el.setAttribute(attr, key); document.head.appendChild(el); }
+        el.setAttribute('content', content);
+      };
+      setMeta('name', 'description', desc);
+      setMeta('property', 'og:title', title);
+      setMeta('property', 'og:description', desc);
+      setMeta('property', 'og:url', url);
+      setMeta('property', 'og:image', imgAbs(product.image));
+      let can = document.head.querySelector('link[rel="canonical"]');
+      if (!can) { can = document.createElement('link'); can.rel = 'canonical'; document.head.appendChild(can); }
+      can.href = url;
+      const old = document.getElementById('pradh-product-jsonld');
+      if (old) old.remove();
+      const ld = {
+        '@context': 'https://schema.org',
+        '@type': 'Product',
+        name: product.name,
+        image: [imgAbs(product.image)],
+        description: desc,
+        sku: product.id || id,
+        brand: { '@type': 'Brand', name: 'PRADH DESI FUEL' },
+        offers: {
+          '@type': 'Offer',
+          url,
+          priceCurrency: 'INR',
+          price: String(product.price),
+          availability: (product.stock || 0) > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+          itemCondition: 'https://schema.org/NewCondition',
+          seller: { '@type': 'Organization', name: 'PRADH DESI FUEL' },
+        },
+      };
+      const s = document.createElement('script');
+      s.type = 'application/ld+json';
+      s.id = 'pradh-product-jsonld';
+      s.textContent = JSON.stringify(ld);
+      document.head.appendChild(s);
+      const faqs = (typeof FAQS !== 'undefined' && Array.isArray(FAQS)) ? FAQS : [];
+      if (faqs.length) {
+        const oldF = document.getElementById('pradh-faq-jsonld');
+        if (oldF) oldF.remove();
+        const ldF = {
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: faqs.map((f) => ({
+            '@type': 'Question',
+            name: f.q,
+            acceptedAnswer: { '@type': 'Answer', text: f.a },
+          })),
+        };
+        const sf = document.createElement('script');
+        sf.type = 'application/ld+json';
+        sf.id = 'pradh-faq-jsonld';
+        sf.textContent = JSON.stringify(ldF);
+        document.head.appendChild(sf);
+      }
+    } catch (e) { /* SEO best-effort — kabhi UI break na kare */ }
+  }, [product, id]);
   const [submittingReview, setSubmittingReview] = useState(false);
   const [relatedProducts, setRelatedProducts] = useState([]);
   const [showReviewModal, setShowReviewModal] = useState(false);

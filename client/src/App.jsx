@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { lazy, Suspense } from 'react'; // pradh-fix-lazy-import
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { FaTimes } from 'react-icons/fa';
@@ -15,10 +16,11 @@ import Contact from './pages/Contact';
 import Payment from './pages/Payment';
 import Account from './pages/Account';
 import Dashboard from './pages/Dashboard';
-import AdminPanel from './pages/Admin/AdminPanel';
+const AdminPanel = lazy(() => import('./pages/Admin/AdminPanel')); // pradh-fix-admin-lazy
 import AdminLogin from './pages/Admin/AdminLogin';
 import NotFound from './pages/NotFound';
 import DiscountWheel from './components/common/DiscountWheel';
+import SeoWatcher from './components/common/SeoWatcher'; // pradh-fix-seo-import
 import ScrollToTop from './components/ScrollToTop';
 import NotificationPermissionBanner from './components/common/NotificationPermissionBanner';
 
@@ -75,7 +77,8 @@ const AppContent = () => {
             <Route path="/payment" element={<Payment />} />
             <Route path="/account" element={<Account />} />
             <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/admin/panel" element={<AdminPanel />} />
+            {/* pradh-fix-admin-suspense */}
+            <Route path="/admin/panel" element={<Suspense fallback={<div style={{ minHeight: '60vh' }} />}><AdminPanel /></Suspense>} />
             <Route path="/admin" element={<AdminLogin />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
@@ -103,6 +106,7 @@ function App() {
         <ScrollToTop />
         <NotificationPermissionBanner />
         <Toaster position="bottom-right" />
+          <SeoWatcher /> {/* pradh-fix-seo-mount */}
         <AppContent />
       </BrowserRouter>
     </FestivalProvider>

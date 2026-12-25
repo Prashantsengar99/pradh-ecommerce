@@ -17,9 +17,56 @@ const PORT = process.env.PORT || 5000;
 // ============================================
 // MIDDLEWARE
 // ============================================
+// pradh-fix-cors-lock — security headers, gzip, proxy trust, CORS lock, rate limiting
+const helmet = require('helmet');
+const compression = require('compression');
+app.set('trust proxy', 1); // Render proxy ke peeche sahi req.ip
+app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
+app.use(compression());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(cors());
+
+// 🛡️ CORS lock — sirf trusted origins (pradh-fix)
+const ALLOWED_ORIGINS = [
+  'https://pradh-ecommerce.vercel.app',
+  'http://localhost:3000',
+  'http://localhost:5173',
+  'http://127.0.0.1:3000',
+];
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true); // curl / server-to-server
+    if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+    return callback(null, false); // bina CORS headers ke block
+  },
+}));
+
+// 🛡️ Lightweight in-memory rate limiter (pradh-fix) — koi naya dependency nahi
+const rateBuckets = new Map();
+function rateLimit({ windowMs, max, keyPrefix }) {
+  return function rateLimiter(req, res, next) {
+    const now = Date.now();
+    const key = keyPrefix + (req.ip || 'unknown');
+    let bucket = rateBuckets.get(key);
+    if (!bucket || bucket.reset < now) {
+      if (rateBuckets.size > 20000) {
+        for (const [k, b] of rateBuckets) { if (b.reset < now) rateBuckets.delete(k); }
+      }
+      bucket = { count: 0, reset: now + windowMs };
+      rateBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    if (bucket.count > max) {
+      return res.status(429).json({ success: false, error: 'Too many requests. Please try again shortly.' });
+    }
+    next();
+  };
+}
+app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, max: 400, keyPrefix: 'api:' }));
+app.use(['/api/admin/login', '/api/login', '/api/auth/login'], rateLimit({ windowMs: 15 * 60 * 1000, max: 25, keyPrefix: 'auth:' }));
+app.use(['/api/signup', '/api/auth/signup'], rateLimit({ windowMs: 15 * 60 * 1000, max: 15, keyPrefix: 'signup:' }));
+app.use('/api/coupons/validate', rateLimit({ windowMs: 15 * 60 * 1000, max: 30, keyPrefix: 'coupon:' }));
+app.use(['/create-order', '/verify-payment'], rateLimit({ windowMs: 15 * 60 * 1000, max: 40, keyPrefix: 'pay:' }));
 
 // ============================================
 // MONGODB CONNECTION
@@ -283,6 +330,10 @@ loginSecurity.setSettingModel(Setting);
 // JWT CONFIG — 🛡️ Changed from 7d → 24h for security
 // ============================================
 const JWT_SECRET = process.env.JWT_SECRET || 'pradh_desi_fuel_secret_key_2026';
+// pradh-fix-jwt-warn
+if (!process.env.JWT_SECRET) {
+  console.warn('🚨 SECURITY WARNING (pradh-fix): JWT_SECRET env variable set NAHI hai — hardcoded fallback use ho raha hai. Ye value code me public ho chuki hai. Render dashboard → Environment me strong JWT_SECRET set karo!');
+}
 const SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours
 const SESSION_DURATION_STR = '24h';
 
@@ -2366,6 +2417,9 @@ app.post('/verify-payment', verifyToken, async (req, res) => {
     }
 
     const items = orderDetails?.items || [];
+    if (!items.length) {
+      return res.status(400).json({ success: false, message: 'Order items missing' });
+    }
     for (const item of items) {
       const product = await Product.findOne({ id: item.id });
       if (!product) continue;
@@ -2399,6 +2453,60 @@ app.post('/verify-payment', verifyToken, async (req, res) => {
       }
     }
 
+    // pradh-fix-price-recompute — SERVER-SIDE PRICE RECOMPUTE (pradh-fix) — browser ka total trust nahi karte.
+    let subtotal = 0;
+    for (const item of items) {
+      const product = await Product.findOne({ id: item.id });
+      if (!product) {
+        return res.status(400).json({ success: false, message: `Invalid product in order: ${item.id}` });
+      }
+      const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+      item.price = Number(product.price);
+      item.name = product.name;
+      subtotal += Number(product.price) * qty;
+    }
+
+    const dcFree = deliverySettings?.freeDeliveryThreshold || 999;
+    const serverDeliveryCharge = subtotal >= dcFree ? 0 : (deliverySettings?.deliveryCharge || 0);
+
+    const rawCoupon = orderDetails?.coupon;
+    const couponCode = (typeof rawCoupon === 'string' ? rawCoupon : rawCoupon?.code || '').trim().toUpperCase();
+    let serverDiscount = 0;
+    let appliedCoupon = null;
+    if (couponCode) {
+      const couponDoc = await Coupon.findOne({ code: couponCode });
+      if (couponDoc && (!couponDoc.expiry || new Date(couponDoc.expiry) >= new Date())) {
+        serverDiscount = Math.round(subtotal * (couponDoc.discount / 100));
+        appliedCoupon = couponDoc.code;
+      }
+    }
+
+    const serverTotal = Math.max(0, subtotal + serverDeliveryCharge - serverDiscount);
+
+    // Razorpay se ACTUAL paid amount — kam paise me order kabhi confirm nahi hoga
+    let paidPaise = null;
+    try {
+      const payment = await razorpay.payments.fetch(razorpay_payment_id);
+      paidPaise = payment.amount;
+    } catch (pfErr) {
+      console.warn('⚠️ payments.fetch failed, orders.fetch fallback:', pfErr.message);
+      try {
+        const rzpOrder = await razorpay.orders.fetch(razorpay_order_id);
+        paidPaise = rzpOrder.amount;
+      } catch (ofErr) {
+        console.error('❌ Payment amount verify nahi ho paya:', ofErr.message);
+        return res.status(400).json({ success: false, message: 'Payment amount could not be verified. Please contact support.' });
+      }
+    }
+    const expectedPaise = Math.round(serverTotal * 100);
+    if (paidPaise === null || paidPaise < expectedPaise - 1) {
+      console.error('🚨 PAYMENT AMOUNT MISMATCH BLOCKED:', { paidPaise, expectedPaise, razorpay_order_id, userId: String(user._id) });
+      return res.status(400).json({
+        success: false,
+        message: 'Payment amount does not match the current order total. Please refresh the page and try again (cart prices may have updated).',
+      });
+    }
+
     const orderId = 'ORD' + Date.now().toString().slice(-8);
     const newOrder = new Order({
       id: orderId,
@@ -2407,10 +2515,10 @@ app.post('/verify-payment', verifyToken, async (req, res) => {
       status: 'paid',
       date: new Date(),
       items,
-      total: orderDetails?.total || 0,
-      deliveryCharge: orderDetails?.deliveryCharge || 0,
-      coupon: orderDetails?.coupon || null,
-      discount: orderDetails?.discount || 0,
+      total: serverTotal,
+      deliveryCharge: serverDeliveryCharge,
+      coupon: appliedCoupon,
+      discount: serverDiscount,
       userId: String(user._id),
       customer: {
         name: orderDetails?.customer?.name || user.username,
@@ -2441,12 +2549,16 @@ app.post('/verify-payment', verifyToken, async (req, res) => {
 // ============================================
 // INVOICE PDF
 // ============================================
-app.get('/api/invoice/:orderId', async (req, res) => {
+app.get('/api/invoice/:orderId', verifyToken, /* pradh-fix-invoice-auth */ async (req, res) => {
   try {
     const { orderId } = req.params;
     const order = await Order.findOne({ id: orderId });
     if (!order) {
       return res.status(404).json({ success: false, error: 'Order not found' });
+    }
+    // pradh-fix-invoice-owner — Ownership check: apna hi order, ya admin
+    if (req.user?.role !== 'admin' && String(order.userId) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Not authorized for this invoice' });
     }
 
     const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
@@ -2668,10 +2780,16 @@ app.get('/api/order/track/:orderId', async (req, res) => {
         statusLabel: STATUS_INFO[order.status]?.label || order.status,
         total: order.total,
         date: order.date,
-        items: order.items,
-        customer: order.customer,
+        items: (order.items || []).map((i) => ({
+          id: i.id, name: i.name, quantity: i.quantity, price: i.price, image: i.image || '',
+        })),
+        // pradh-fix-track-pii — PII stripped: public endpoint par sirf naam + city
+        customer: {
+          name: order.customer?.name || '',
+          city: order.customer?.city || '',
+        },
         paymentMethod: order.customer?.paymentMethod || 'N/A',
-        paymentId: order.payment_id || null,
+        paymentId: order.payment_id ? String(order.payment_id).slice(0, 8) + '…' : null, // pradh-fix-track-payid
       },
       trackingNumber: order.trackingNumber || '',
       shippingPartner: order.shippingPartner || '',
@@ -2702,7 +2820,11 @@ app.get('/api/order/track/:orderId', async (req, res) => {
 // ADMIN LOGIN
 // ============================================
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'pradhadmin';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Gaming1143';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+if (!ADMIN_PASSWORD) {
+  console.error('🚨 CRITICAL SECURITY (pradh-fix): ADMIN_PASSWORD env set NAHI hai — code ka purana fallback password use hoga jo source me PUBLIC ho chuka hai. Render → Environment me naya strong ADMIN_PASSWORD set karo, phir purana password manually rotate karo!');
+}
+const adminPasswordEffective = ADMIN_PASSWORD || 'Gaming1143';
 
 app.post('/api/admin/login', async (req, res) => {
   try {
@@ -2730,7 +2852,7 @@ app.post('/api/admin/login', async (req, res) => {
     }
 
     // 🛡️ STEP 2: Verify credentials
-    if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
+    if (username === ADMIN_USERNAME && password === adminPasswordEffective) { // pradh-fix-admin-check
       // Reset attempt counter on success
       await loginSecurity.recordSuccessfulLogin(req, username);
 
@@ -3377,6 +3499,14 @@ app.put('/api/announcement-settings', verifyAdminToken, async (req, res) => {
 // START SERVER
 // ============================================
 app.use('/api/notifications', require('./routes/notifications'));
+
+// pradh-fix-global-errors — unmatched /api routes + global error handler
+app.use('/api', (req, res) => res.status(404).json({ success: false, error: 'API route not found' }));
+app.use((err, req, res, next) => {
+  console.error('💥 Unhandled error:', err && err.message);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ success: false, error: 'Internal server error' });
+});
 
 app.listen(PORT, () => {
   console.log('\n🚀 Server running on http://localhost:' + PORT);
